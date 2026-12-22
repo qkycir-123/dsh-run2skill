@@ -4,6 +4,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import PresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
 import AgentPreset from '@deepseek-ai/dsh-agent-preset'
+import mountSessionStore from './session-fixture.js'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import { createScope } from '@deepseek-ai/dsh-scope'
@@ -13,7 +14,7 @@ import { describe, expect, it } from 'vitest'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { load } from 'js-yaml'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import * as include from '@deepseek-ai/cordis-plugin-include'
 import { canonicalJson } from '../src/domain/learn/identity.js'
 import { sha256Utf8 } from '../src/domain/observe/hashing.js'
 import {
@@ -22,7 +23,7 @@ import {
   StockDshRootContractResolver,
 } from '../src/adapters/dsh-skills/stock-root-contract.js'
 
-describe('DSH 0.2.2 stock preset evidence', () => {
+describe('DSH stock preset evidence', () => {
   it('locates the exact live and cold generation through Loader entries and scope identity', async () => {
     const ctx = new Context()
     ctx.baseUrl = pathToFileURL(join(process.cwd(), 'apps', 'cli', 'package.json')).href
@@ -37,6 +38,7 @@ describe('DSH 0.2.2 stock preset evidence', () => {
     let lease: Awaited<ReturnType<typeof ctx.agentPresets.acquireScope>> | undefined
     try {
       fibers.push(await ctx.plugin(Loader))
+      fibers.push(await mountSessionStore(ctx))
       fibers.push(await ctx.plugin(Projections))
       fibers.push(await ctx.plugin(AgentRegistry))
       fibers.push(await ctx.plugin(SkillRegistry))
@@ -76,7 +78,9 @@ describe('DSH 0.2.2 stock preset evidence', () => {
 
   it('pins the exact official Web bundle composition used by the cold-session mount guard', async () => {
     const source = await readFile(join(process.cwd(), 'packages/bundle/web-app/presets/standard.patch.yml'), 'utf8')
-    const patch = load(source, { schema: entryListSchema }) as Array<{
+    const patch = ('parseEntryYaml' in include
+      ? include.parseEntryYaml(source)
+      : load(source, { schema: include.entryListSchema })) as Array<{
       insert?: Array<{ id?: string; config?: { id?: string; plugins?: unknown } }>
     }>
     const declarations = patch.flatMap(row => row.insert ?? [])
@@ -84,10 +88,11 @@ describe('DSH 0.2.2 stock preset evidence', () => {
     expect(standard).toHaveLength(1)
     expect(Array.isArray(standard[0]?.config?.plugins)).toBe(true)
     const manifest = JSON.parse(await readFile(join(process.cwd(), 'apps', 'cli', 'package.json'), 'utf8')) as { version: string }
-    expect(['0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.5']).toContain(manifest.version)
-    const expected = manifest.version === '0.2.2-rc.1'
-      ? STOCK_PRESET_COMPOSITION_DIGESTS.standard[0]
-      : STOCK_PRESET_COMPOSITION_DIGESTS.standard[1]
+    const [rc1, rc3, rc4] = STOCK_PRESET_COMPOSITION_DIGESTS.standard
+    const expected = new Map([
+      ['0.2.2-rc.1', rc1], ['0.2.2-rc.3', rc3], ['0.2.2-rc.5', rc3], ['0.3.0-rc.4', rc4],
+    ]).get(manifest.version)
+    expect(expected).toBeDefined()
     expect(sha256Utf8(canonicalJson(standard[0]?.config?.plugins))).toBe(expected)
   })
 })

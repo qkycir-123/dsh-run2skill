@@ -18,10 +18,12 @@ const SUPPORTED_PRESETS = new Set(['standard'])
 // Cordis publishes FiberState as a const enum without a runtime export.
 const ACTIVE_FIBER_STATE: FiberState.ACTIVE = 2
 const RC3_STANDARD_DIGEST = '6ef17d769662784848918287d7b115566a080e8a89a0e8683075e21be6fdcdd7'
+const DSH_030_RC4_STANDARD_DIGEST = '067d48ad70cdf3a165f7b2a0146815f8753d48b57a1c09730acc4e7ee20d6a58'
 export const STOCK_PRESET_COMPOSITION_DIGESTS = Object.freeze({
   standard: Object.freeze([
     'ee7045e0f3df05c92f00900aa25f288778ca1e81bdaa35d4e151f1513fce3e16',
     RC3_STANDARD_DIGEST,
+    DSH_030_RC4_STANDARD_DIGEST,
   ]),
 })
 
@@ -222,7 +224,8 @@ export function resolveMountedStockSkillRuntimeConfiguration(
   agent: StockComposedAgentProjection,
 ): StockSkillRuntimeConfiguration | undefined {
   let stockPresetSkillDir: string | undefined
-  if (hasStockPresetComposition(mount, RC3_STANDARD_DIGEST)) {
+  // Both presets load the same bundled Skill directory and share the rc.3 root contract.
+  if (hasStockPresetComposition(mount, [RC3_STANDARD_DIGEST, DSH_030_RC4_STANDARD_DIGEST])) {
     // Resolve from the same Loader base as the official preset's customSkillDirs expression.
     const baseUrl = mount.tree?.ctx?.baseUrl
     if (baseUrl === undefined) return undefined

@@ -16,7 +16,8 @@ import type {
   TokenUsage,
 } from '@deepseek-ai/dsh-llm'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import SessionStore, { foldRequestHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import mountSessionStore, { createSession, requestHeader } from './session-fixture.js'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as SkillFileSystem from '@deepseek-ai/dsh-skill-filesystem'
@@ -121,11 +122,11 @@ describe('CP-LLM-001 bounded inherited-route learning calls', () => {
   it('keeps one provider/model, sends no tools, records usage, and permits one JSON repair', async () => {
     const ctx = new Context()
     const llmFiber = await ctx.plugin(LlmRuntime)
-    const sessionFiber = await ctx.plugin(SessionStore)
+    const sessionFiber = await mountSessionStore(ctx)
     const adapter = new RepairRecordingAdapter()
     ctx.llm.registerAdapter(['session-provider'], adapter)
     try {
-      const session = ctx.sessions.create(SessionId('run2skill-llm-route'))
+      const session = await createSession(ctx, SessionId('run2skill-llm-route'))
       session.append('request/header', {
         header: { config: { provider: 'older-provider', model: 'older-model' } },
         reason: 'initial',
@@ -141,7 +142,7 @@ describe('CP-LLM-001 bounded inherited-route learning calls', () => {
         },
         reason: 'change',
       })
-      const inherited = foldRequestHeader(session.snapshotEvents())
+      const inherited = requestHeader(session)
       if (inherited === undefined) throw new Error('missing folded Session request route')
 
       const result = await runJsonWithOneRepair(ctx, inherited.config.provider, inherited.config.model)
@@ -337,7 +338,7 @@ async function mountWorkspaceAndSkills(base: string) {
   const storageFiber = await ctx.plugin(Storage)
   const sqliteFiber = await ctx.plugin(StorageSqlite, { path: join(base, 'storage.db') })
   const domainFiber = await ctx.plugin(StorageDomain, { backend: 'sqlite' })
-  const sessionStoreFiber = await ctx.plugin(SessionStore)
+  const sessionStoreFiber = await mountSessionStore(ctx)
   const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, {
     root: join(base, 'sessions'), compression: 'none',
   })

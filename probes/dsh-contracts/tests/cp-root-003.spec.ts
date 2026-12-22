@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentPresets, { type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import SessionStore from '@deepseek-ai/dsh-session'
+import mountSessionStore from './session-fixture.js'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -151,6 +151,7 @@ async function mountStockDsh(
   }
   try {
     await track(ctx.plugin(SkillRegistry))
+    await track(mountSessionStore(ctx))
     await track(ctx.plugin(SessionProjectionRegistry))
     await track(ctx.plugin(AgentRegistry))
     await track(ctx.plugin(AgentPresets, { default: composition.presetId }))
@@ -163,7 +164,6 @@ async function mountStockDsh(
     await track(ctx.plugin(Storage))
     await track(ctx.plugin(StorageSqlite, { path: join(base, 'storage.db') }))
     await track(ctx.plugin(StorageDomain, { backend: 'sqlite' }))
-    await track(ctx.plugin(SessionStore))
     await track(ctx.plugin(JsonlSessionPersistence, {
       root: join(base, 'sessions'), compression: 'none',
     }))

@@ -70,13 +70,14 @@ describe('stock DSH root contract', () => {
     expect(cache.get(agent)).toBeUndefined()
   })
 
-  it('pins the rc.1 and rc.3 baselines and exact standard preset digests', () => {
+  it('pins the root contract baselines and exact standard preset digests', () => {
     expect(STOCK_DSH_BASELINE_COMMIT).toBe('66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db')
     expect(STOCK_DSH_RC3_BASELINE_COMMIT).toBe('38a6a5c965aa99ab525161efb7cc5cf1fe62fced')
     expect(STOCK_PRESET_COMPOSITION_DIGESTS).toEqual({
       standard: [
         'ee7045e0f3df05c92f00900aa25f288778ca1e81bdaa35d4e151f1513fce3e16',
         '6ef17d769662784848918287d7b115566a080e8a89a0e8683075e21be6fdcdd7',
+        '067d48ad70cdf3a165f7b2a0146815f8753d48b57a1c09730acc4e7ee20d6a58',
       ],
     })
   })

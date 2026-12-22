@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import mountSessionStore, { createSession } from './session-fixture.js'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,15 +23,14 @@ describe('B2 v2 quiescence activity on real DSH Session services', () => {
     const directory = await mkdtemp(join(tmpdir(), 'dsh-run2skill-b2-v2-activity-'))
     temporaryDirectories.push(directory)
     const ctx = new Context()
-    const sessionFiber = await ctx.plugin(SessionStore)
+    const sessionFiber = await mountSessionStore(ctx)
     const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, {
       root: join(directory, 'sessions'), compression: 'none',
     })
     try {
-      const session = ctx.sessions.create(SessionId('run2skill-b2-v2-activity'), {
+      const session = await createSession(ctx, SessionId('run2skill-b2-v2-activity'), {
         meta: { cwd: directory, createdAt: 100 },
       })
-      await ctx.sessionPersistence.create(session.header)
       session.append('turn/start', { turn: 1 })
       session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
       await ctx.sessions.flush(session)
