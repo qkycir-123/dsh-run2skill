@@ -52,6 +52,10 @@ Object.assign(env, {
 })
 
 await mkdir(workspace, { recursive: true })
+// Stop Node package self-resolution at the fixture boundary. Otherwise HMR
+// can load the repository's own exports and dev peers instead of the installed tarball.
+await writeFile(join(work, 'package.json'), JSON.stringify({ name: 'dsh-profile-probe', private: true }), { flag: 'wx' })
+assert.throws(() => createRequire(join(workspace, 'probe.cjs')).resolve(packageName), { code: 'MODULE_NOT_FOUND' })
 
 async function run(executable, args, timeoutMs = 120_000, cwd = workspace) {
   return await new Promise((resolveResult, reject) => {
@@ -272,9 +276,9 @@ async function observe(present, expectedRecall = false, setRecall) {
       await page.getByText('缓存清理', { exact: true }).waitFor({ timeout: 30_000 })
       if (setRecall === true) {
         const disabled = await remote('pluginManager/setBundleEnabled', { name: packageName, enabled: false })
-        assert.equal(disabled.application, 'applied', 'live disable must not require a Host restart')
+        assert.equal(disabled.application, 'applied', `live disable failed: ${sanitize(JSON.stringify(disabled.error ?? disabled.restartReason))}`)
         const enabled = await remote('pluginManager/setBundleEnabled', { name: packageName, enabled: true })
-        assert.equal(enabled.application, 'applied', 'live enable must not require a Host restart')
+        assert.equal(enabled.application, 'applied', `live enable failed: ${sanitize(JSON.stringify(enabled.error ?? enabled.restartReason))}`)
         const restored = await remote('run2skill/query', { request: { endpoint: 'observe-summary', payload: { apiVersion: 1 } } })
         assert.equal(restored.ok, true)
         console.log('CP_INS_RC2_LIVE_RELOAD=PASS')
