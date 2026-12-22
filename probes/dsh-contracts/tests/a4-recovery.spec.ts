@@ -3,7 +3,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import mountSessionStore, { createSession } from './session-fixture.js'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
@@ -31,7 +32,7 @@ type Backend = 'json' | 'sqlite'
 
 async function mount(directory: string, backend: Backend) {
   const ctx = new Context()
-  const sessionStoreFiber = await ctx.plugin(SessionStore)
+  const sessionStoreFiber = await mountSessionStore(ctx)
   const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, {
     root: join(directory, 'sessions'), compression: 'none',
   })
@@ -70,7 +71,7 @@ async function dispose(instance: Awaited<ReturnType<typeof mount>>) {
   await instance.sessionStoreFiber.dispose()
 }
 
-function appendTurn(session: ReturnType<Context['sessions']['create']>, turn: number): void {
+function appendTurn(session: Awaited<ReturnType<typeof createSession>>, turn: number): void {
   session.append('turn/start', { turn })
   session.append('turn/end', { turn, reason: { kind: 'completed' } })
 }
@@ -104,8 +105,7 @@ describe('A4 bounded recovery on real DSH persistence', () => {
     const first = await mount(directory, backend)
     const sessionId = SessionId(`a4-${backend}-session`)
     try {
-      const session = first.ownerContext.sessions.create(sessionId, { meta: { cwd: directory } })
-      await first.ctx.sessionPersistence.create(session.header)
+      const session = await createSession(first.ownerContext, sessionId, { meta: { cwd: directory } })
       appendTurn(session, 1)
       await first.ownerContext.sessions.flush(session)
       const processed = new Set<string>()
@@ -148,11 +148,10 @@ describe('A4 bounded recovery on real DSH persistence', () => {
     const processed = new Set<string>()
     const { checkpoint, scanner } = scannerFor(instance, processed)
     await checkpoint.activate([])
-    const session = instance.ownerContext.sessions.create(
+    const session = await createSession(instance.ownerContext,
       SessionId('a4-large-session'),
       { meta: { cwd: directory } },
     )
-    await instance.ctx.sessionPersistence.create(session.header)
     for (let turn = 1; turn <= 5_001; turn += 1) appendTurn(session, turn)
     await instance.ownerContext.sessions.flush(session)
 

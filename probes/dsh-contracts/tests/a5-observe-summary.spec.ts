@@ -30,7 +30,7 @@ class FakeHostConnection extends Service {
       intercept: (channel: string, _matches: (endpoint: string) => boolean, handler: (endpoint: string, payload: unknown, signal: AbortSignal, peer: PeerScope) => ReturnType<RpcHandler>) =>
         this.ctx.effect(() => {
           this.channel = channel
-          const peer = new Peer(this.ctx.root, { principal: { kind: 'owner' } })
+          const peer = new Peer(this.ctx, { principal: { kind: 'owner' } })
           this.handler = (endpoint, payload, signal) => handler(endpoint, payload, signal, peer)
           return () => {
             this.channel = undefined

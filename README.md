@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/dsh-run2skill"><img src="https://img.shields.io/npm/v/dsh-run2skill?color=247C78&amp;label=npm" alt="npm 版本" /></a>
-  <a href="docs/compatibility.md"><img src="https://img.shields.io/badge/DSH-0.2.2--rc.3%20Mac%20%7C%20rc.1%20Web-153B3C" alt="支持 DSH 0.2.2-rc.3 Mac 桌面版和 0.2.2-rc.1 Web" /></a>
+  <a href="docs/compatibility.md"><img src="https://img.shields.io/badge/DSH-0.3.0--rc.4%20Web%20%7C%200.2.2--rc.3%20Mac-153B3C" alt="支持 DSH 0.2.2-rc.3 Mac 桌面版和 0.3.0-rc.4 Web" /></a>
   <a href="https://github.com/qkycir-123/dsh-run2skill/actions/workflows/ci.yml"><img src="https://github.com/qkycir-123/dsh-run2skill/actions/workflows/ci.yml/badge.svg" alt="CI 状态" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-EAB45C" alt="MIT 许可证" /></a>
 </p>
@@ -43,10 +43,10 @@ Run2Skill 把你在 DeepSeek Harness（DSH）里教给 Agent 的纠正、约束�
 
 ## 安装
 
-**Web（DSH 0.2.2-rc.1）**：准备好 Node.js `>=24.9.0`、`pnpm` 和 `dsh` 命令，安装 `1.0.0`：
+**Web（DSH 0.3.0-rc.4）** 需要 Node.js `^24.22.3 || >=26.13.1`、`pnpm` 和 `dsh`。Run2Skill `1.1.0` 也支持 DSH `0.2.2-rc.1`、`rc.3` 和 `rc.5`。
 
 ```bash
-dsh plugin --profile web add dsh-run2skill@1.0.0
+dsh plugin --profile web add dsh-run2skill@1.1.0
 ```
 
 **Mac 桌面版（DSH 0.2.2-rc.3）**。首次打开 DSH 后，在应用菜单中选择 **管理 dsh 命令… → 安装**。完全退出应用，再在新终端运行。

@@ -6,7 +6,8 @@ import {
   createToolResultMessage,
   createUserMessage,
 } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import mountSessionStore, { createSession } from './session-fixture.js'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -27,15 +28,14 @@ describe('B2 TurnObservationV2 on real DSH Session persistence', () => {
     const directory = await mkdtemp(join(tmpdir(), 'dsh-run2skill-b2-v2-observation-'))
     temporaryDirectories.push(directory)
     const ctx = new Context()
-    const sessionFiber = await ctx.plugin(SessionStore)
+    const sessionFiber = await mountSessionStore(ctx)
     const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, {
       root: join(directory, 'sessions'), compression: 'none',
     })
     try {
-      const session = ctx.sessions.create(SessionId('run2skill-b2-v2-observation'), {
+      const session = await createSession(ctx, SessionId('run2skill-b2-v2-observation'), {
         meta: { cwd: directory, createdAt: 100 },
       })
-      await ctx.sessionPersistence.create(session.header)
       session.append('turn/start', { turn: 1 })
       session.append('user/message', createUserMessage({
         content: [{ type: 'text', text: '把这个流程保存成 Skill，以后可以复用。' }],

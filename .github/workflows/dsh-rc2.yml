@@ -1,4 +1,4 @@
-name: DSH 0.2.2 compatibility
+name: DSH compatibility
 
 on:
   pull_request:
@@ -28,6 +28,8 @@ jobs:
             head: 38a6a5c965aa99ab525161efb7cc5cf1fe62fced
           - version: 0.2.2-rc.5
             head: 9c2670d3bce5275e0d1610272958121af87787bb
+          - version: 0.3.0-rc.4
+            head: 22a53e17f6b4c38096bfa655da76c46f2f9887b3
     env:
       DSH_HEAD: ${{ matrix.head }}
     runs-on: ubuntu-latest
@@ -43,7 +45,7 @@ jobs:
           path: deepseek-harness
       - uses: actions/setup-node@v4
         with:
-          node-version: 24.18.0
+          node-version: 24.22.3
       - run: corepack enable
       - name: Run DSH contract probes
         shell: pwsh
@@ -60,6 +62,8 @@ jobs:
             head: 38a6a5c965aa99ab525161efb7cc5cf1fe62fced
           - version: 0.2.2-rc.5
             head: 9c2670d3bce5275e0d1610272958121af87787bb
+          - version: 0.3.0-rc.4
+            head: 22a53e17f6b4c38096bfa655da76c46f2f9887b3
     env:
       DSH_HEAD: ${{ matrix.head }}
     runs-on: ubuntu-latest
@@ -75,7 +79,7 @@ jobs:
           path: deepseek-harness
       - uses: actions/setup-node@v4
         with:
-          node-version: 24.18.0
+          node-version: 24.22.3
       - run: corepack enable
       - name: Install candidate dependencies
         working-directory: run2skill

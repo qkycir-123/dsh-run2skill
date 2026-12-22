@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import mountSessionStore, { createSession } from './session-fixture.js'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -26,15 +27,14 @@ describe('B2 Learning Window on real DSH Session persistence', () => {
     const directory = await mkdtemp(join(tmpdir(), 'dsh-run2skill-b2-window-'))
     temporaryDirectories.push(directory)
     const ctx = new Context()
-    const sessionFiber = await ctx.plugin(SessionStore)
+    const sessionFiber = await mountSessionStore(ctx)
     const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, {
       root: join(directory, 'sessions'), compression: 'none',
     })
     try {
-      const session = ctx.sessions.create(SessionId('run2skill-b2-window'), {
+      const session = await createSession(ctx, SessionId('run2skill-b2-window'), {
         meta: { cwd: directory, createdAt: 100 },
       })
-      await ctx.sessionPersistence.create(session.header)
       session.append('turn/start', { turn: 1 })
       const direct = session.append('user/message', createUserMessage({
         content: [{ type: 'text', text: 'Save this workflow as a Skill.' }],

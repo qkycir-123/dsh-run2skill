@@ -57,6 +57,8 @@ try {
 
   $probeDestination = Join-Path (Join-Path (Join-Path (Join-Path $cloneRoot 'packages') 'run2skill') 'contract-probes') 'tests'
   New-Item -ItemType Directory -Path $probeDestination -Force | Out-Null
+  $sessionFixture = if (Test-Path 'packages/core/session-store/package.json') { 'session-030.ts' } else { 'session-022.ts' }
+  Copy-Item -LiteralPath (Join-Path (Join-Path $PSScriptRoot 'dsh-contracts') $sessionFixture) -Destination (Join-Path $probeDestination 'session-fixture.ts')
   foreach ($testFile in $TestFiles) {
     $sourceTest = Join-Path (Join-Path (Join-Path $PSScriptRoot 'dsh-contracts') 'tests') $testFile
     if (-not (Test-Path -LiteralPath $sourceTest)) { throw "Probe test does not exist: $testFile" }

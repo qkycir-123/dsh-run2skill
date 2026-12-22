@@ -4,7 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import mountSessionStore, { createSession } from './session-fixture.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -28,7 +29,7 @@ async function freshDirectory(prefix: string): Promise<string> {
 
 async function mountSessionPersistence(path: string) {
   const ctx = new Context()
-  const sessionStoreFiber = await ctx.plugin(SessionStore)
+  const sessionStoreFiber = await mountSessionStore(ctx)
   const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, { root: path, compression: 'none' })
   return { ctx, sessionStoreFiber, persistenceFiber }
 }
@@ -76,8 +77,7 @@ describe('CP-SES-001 session observation and restart recovery', () => {
       { inject: ['sessions'] },
     ))
 
-    const root = ownerContext.sessions.create(rootId, { meta: { cwd: directory } })
-    await first.ctx.sessionPersistence.create(root.header)
+    const root = await createSession(ownerContext, rootId, { meta: { cwd: directory } })
     expect(root.firstLiveSeq).toBe(0)
     expect(root.header).toMatchObject({ id: rootId, cwd: directory })
     expect(root.header.origin).toBeUndefined()
@@ -99,7 +99,7 @@ describe('CP-SES-001 session observation and restart recovery', () => {
     expect(afterRevision).toBeDefined()
     expect(afterRevision).not.toBe(beforeRevision)
 
-    const child = ownerContext.sessions.create(childId, {
+    const child = await createSession(ownerContext, childId, {
       meta: {
         cwd: directory,
         parentSession: rootId,
@@ -107,7 +107,6 @@ describe('CP-SES-001 session observation and restart recovery', () => {
         delegationDepth: 1,
       },
     })
-    await first.ctx.sessionPersistence.create(child.header)
     child.append('turn/start', { turn: 1 })
     child.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     await ownerContext.sessions.flush(child)
