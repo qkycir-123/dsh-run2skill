@@ -5,6 +5,7 @@ import type { RuntimeNotices } from './runtime-notices.js'
 
 export const CAPTURE_QUEUE_LIMIT = 1_024
 export const BACKEND_HEALTH_PROBE_INTERVAL_MS = 30_000
+const MAX_BACKEND_PROBE_INTERVAL_MS = 300_000
 export const CAPTURE_DISPOSE_DRAIN_MS = 2_000
 
 export type RecoveryLifecycleStatus = 'RECOVERING' | 'READY' | 'DEGRADED' | 'DISPOSED'
@@ -21,7 +22,7 @@ export interface RecoveryRuntime<Candidate = TurnIngressCandidate> {
 }
 
 export interface RecoveryRuntimeFactory<Candidate = TurnIngressCandidate> {
-  open(): Promise<RecoveryRuntime<Candidate>>
+  open(signal?: AbortSignal): Promise<RecoveryRuntime<Candidate>>
 }
 
 export interface RecoveryLifecycleSnapshot {
@@ -121,6 +122,7 @@ export class RecoveryLifecycle<Candidate = TurnIngressCandidate> {
   #recoverPromise: Promise<void> | undefined
   #drainPromise: Promise<void> | undefined
   #probeTimer: ScheduledHandle | undefined
+  #probeDelay = BACKEND_HEALTH_PROBE_INTERVAL_MS
   #scanAbort = new AbortController()
 
   constructor(
@@ -261,7 +263,7 @@ export class RecoveryLifecycle<Candidate = TurnIngressCandidate> {
       if (previous !== undefined) await previous.close()
       if (this.#disposed) return
       this.#scanAbort = new AbortController()
-      const runtime = await this.factory.open()
+      const runtime = await this.factory.open(this.#scanAbort.signal)
       if (this.#disposed) {
         await runtime.close()
         return
@@ -272,6 +274,7 @@ export class RecoveryLifecycle<Candidate = TurnIngressCandidate> {
       this.#failedKeys.clear()
       await this.#beginDrain(true)
       if (this.#disposed || this.#isDegraded()) return
+      this.#probeDelay = BACKEND_HEALTH_PROBE_INTERVAL_MS
       this.#status = 'READY'
       this.#recoveryLag = false
       if (this.#queue.length > 0) this.#beginDrain()
@@ -392,6 +395,7 @@ export class RecoveryLifecycle<Candidate = TurnIngressCandidate> {
     this.#probeTimer = this.#schedule(() => {
       this.#probeTimer = undefined
       this.#beginRecovery()
-    }, BACKEND_HEALTH_PROBE_INTERVAL_MS)
+    }, this.#probeDelay)
+    this.#probeDelay = Math.min(MAX_BACKEND_PROBE_INTERVAL_MS, this.#probeDelay * 2)
   }
 }

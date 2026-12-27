@@ -658,6 +658,7 @@ export class Run2skillRuntimeFactory implements RecoveryRuntimeFactory {
  * worker is constructed and old v1 cache is intentionally ignored.
  */
 class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
+  readonly #activationFenceTime = Date.now()
   currentV2Domain: Run2skillV2Domain | undefined
   currentV2Runtime: DshV2ProductionRuntime<LearningSkillView<Run2skillAgent>> | undefined
   readonly #stockConfigurations: StockSkillRuntimeConfigurationCache<Run2skillAgent>
@@ -803,18 +804,19 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
     return currentStockPresetMount(stockColdPresetMounts, this.context, session.scope) !== undefined
   }
 
-  async #hydrateDormantSessions(): Promise<void> {
+  async #hydrateDormantSessions(signal?: AbortSignal): Promise<void> {
     let snapshots: readonly { readonly header: DshSessionHeader }[]
     try {
-      const listed = await new DshSessionGapReader(this.context.sessionPersistence).listSnapshots()
+      const listed = await new DshSessionGapReader(this.context.sessionPersistence).listSnapshots(signal)
       if (listed.status === 'UNAVAILABLE') return
       snapshots = listed.snapshots
     } catch {
       return
     }
     for (const { header } of snapshots) {
+      signal?.throwIfAborted()
       if (classifySessionRoot(header).status !== 'ROOT') continue
-      const log = await new DshSessionGapReader(this.context.sessionPersistence).readFrom(header.id, 0)
+      const log = await new DshSessionGapReader(this.context.sessionPersistence).readFrom(header.id, 0, signal)
       if (log.status !== 'AVAILABLE' || log.events.some(event => event.type === 'working-directory/change')) continue
       try {
         const retained = await acquireStockColdPreset(
@@ -843,13 +845,15 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
     ))
   }
 
-  async open(): Promise<RecoveryRuntime> {
+  async open(signal?: AbortSignal): Promise<RecoveryRuntime> {
     let domain: Run2skillV2Domain | undefined
     let runtime: DshV2ProductionRuntime<LearningSkillView<Run2skillAgent>> | undefined
     try {
       domain = await openRun2skillV2Domain(this.context)
       const publicationAbort = new AbortController()
-      await this.#hydrateDormantSessions()
+      signal?.throwIfAborted()
+      await this.#hydrateDormantSessions(signal)
+      signal?.throwIfAborted()
       const viewForAgent = (agent: Run2skillAgent): LearningSkillView<Run2skillAgent> => ({
         ...(agent.session.header.cwd === undefined ? {} : { cwd: agent.session.header.cwd }),
         scope: agent,
@@ -925,6 +929,7 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
         : { get: (_id: string) => undefined }
       const vectorCache = new PersistentVectorCache(this.context as unknown as RetrievalStorageContext)
       runtime = new DshV2ProductionRuntime(domain, {
+        activationFenceTime: this.#activationFenceTime,
         retrieval: {
           settings: () => retrievalSettings(this.retrievalConfig), cache: vectorCache,
           clear: () => vectorCache.clear(), close: () => vectorCache.close(),
@@ -947,7 +952,7 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
           this.context.emit('fs/observed', target, { kind: 'present', version }, { name: 'write' })
         },
       })
-      await runtime.start()
+      await runtime.start(signal)
       const activeRuntime = runtime
       this.currentV2Domain = domain
       this.currentV2Runtime = activeRuntime
@@ -1066,7 +1071,7 @@ export async function apply(context: Run2skillHostContext, config: RetrievalConf
     ) {
       try {
         const runtime = factory.currentV2Runtime
-        if (runtime !== undefined) {
+        if (runtime !== undefined && lifecycle.status === 'READY') {
           await ingress.whenDispatched()
           await lifecycle.whenIdle()
           const capture = lifecycle.snapshot()
@@ -1180,7 +1185,17 @@ export async function apply(context: Run2skillHostContext, config: RetrievalConf
   )
   new Run2skillRemoteService(context as unknown as Context, remoteHandler)
 
-  await lifecycle.start()
+  // Give fast starts a chance to serve the first settings request immediately.
+  // A slow recovery must not hold Cordis activation (and the Host HMR queue).
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      lifecycle.start(),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, 100) }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
   return async () => {
     accepting = false
     try {

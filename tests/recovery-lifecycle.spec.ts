@@ -210,6 +210,31 @@ describe('RecoveryLifecycle', () => {
     expect(timers[1]?.delay).toBe(BACKEND_HEALTH_PROBE_INTERVAL_MS)
   })
 
+  it('backs off repeated backend failures up to five minutes and resets on recovery', async () => {
+    const timers: Array<{ delay: number; callback: () => void }> = []
+    let offline = true
+    const lifecycle = new RecoveryLifecycle({
+      open: async () => {
+        if (offline) throw new Error('backend offline')
+        return runtime()
+      },
+    }, candidateKey, new RuntimeNotices(), {
+      schedule(callback, delay) { timers.push({ callback, delay }); return callback },
+    })
+    await lifecycle.start()
+    const delays = [30, 60, 120, 240, 300, 300]
+    for (const [index, expected] of delays.entries()) {
+      expect(timers).toHaveLength(1)
+      const timer = timers.shift()!
+      expect(timer.delay).toBe(expected * 1_000)
+      if (index === delays.length - 1) offline = false
+      timer.callback()
+      await lifecycle.whenIdle()
+    }
+    expect(lifecycle.status).toBe('READY')
+    await lifecycle.dispose()
+  })
+
   it('stops new input on dispose, cancels timers, and caps unsubmitted drain wait at two seconds', async () => {
     let release: (() => void) | undefined
     const gate = new Promise<void>((resolve) => { release = resolve })

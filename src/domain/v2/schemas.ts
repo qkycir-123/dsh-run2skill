@@ -2861,6 +2861,8 @@ export const GlobalV2Schema = z.object({
     sourceFingerprint: sha256Hex,
     observerStartWatermarks: z.record(z.string().regex(/^sl_[a-f0-9]{64}$/), ObserverStartWatermarkV2Schema),
     observerStartWatermarkDigest: sha256Hex,
+    // Only populated for unreadable histories at first activation. Never store raw paths or log data.
+    deferredSessionFences: z.record(z.string().regex(/^sl_[a-f0-9]{64}$/), safeNonNegativeInteger).optional(),
     legacyPendingCatalogDigest: sha256Hex,
     legacyPendingCandidateCount: safeNonNegativeInteger,
   }).strict().optional(),

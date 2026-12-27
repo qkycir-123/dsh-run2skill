@@ -122,7 +122,7 @@ export type SessionLogReadResult =
   }
   | {
     readonly status: 'UNAVAILABLE'
-    readonly healthCode: 'SESSION_LOG_UNAVAILABLE'
+    readonly healthCode: 'SESSION_LOG_UNAVAILABLE' | 'SESSION_LOG_CORRUPT'
     readonly sessionId: string
     readonly fromSeq: number
   }

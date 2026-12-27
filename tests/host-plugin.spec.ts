@@ -324,6 +324,51 @@ describe('Host plugin v2 production cutover', () => {
     await dispose()
   })
 
+  it('releases Host activation during a slow history read and cancels it on unload', async () => {
+    const domain = createMemoryRun2skillV2Domain()
+    const close = vi.spyOn(domain, 'close')
+    const gate = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<void>()
+    let signal: AbortSignal | undefined
+    let remote: Run2skillRemoteService | undefined
+    const context = {
+      ...services(),
+      sessionPersistence: {
+        async list(options?: { signal?: AbortSignal }) {
+          signal = options?.signal
+          signal?.addEventListener('abort', () => gate.resolve(), { once: true })
+          entered.resolve()
+          await gate.promise
+          return []
+        },
+        async open() { throw new Error('unused') },
+      },
+      storageDomain: { async open() { return domain } },
+      workspaceRegistry: { async resolveByPath() { return undefined } },
+      reflect: { provide(key: string, service: unknown) {
+        if (key === 'run2skillRemote') remote = service as Run2skillRemoteService
+      } },
+      on() {},
+    }
+    const starting = apply(context, {})
+    await entered.promise
+    let activated = false
+    void starting.then(() => { activated = true })
+    try {
+      await vi.waitFor(() => expect(activated).toBe(true), { timeout: 750 })
+      await expect(remote?.query(
+        { endpoint: 'observe-summary', payload: { apiVersion: 1 } }, new AbortController().signal,
+      )).resolves.toMatchObject({ ok: true, value: { status: 'RECOVERING' } })
+    } finally {
+      const disposing = starting.then(dispose => dispose())
+      await Promise.resolve()
+      gate.resolve()
+      await disposing
+    }
+    expect(signal?.aborted).toBe(true)
+    expect(close).toHaveBeenCalledOnce()
+  })
+
   it('closes the v2 runtime during plugin disposal', async () => {
     const domain = createMemoryRun2skillV2Domain()
     const close = vi.fn(async () => undefined)
