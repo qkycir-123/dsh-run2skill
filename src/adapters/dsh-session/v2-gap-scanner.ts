@@ -438,7 +438,7 @@ export class DshV2GapScanner {
       if (scanEvents.length === 0) {
         this.#partial.delete(root.lifecycleKey)
         this.#settledTails.delete(root.lifecycleKey)
-        await this.#updateRecoveryMetadata(root, cursor, read.events, mustValidatePrefix)
+        await this.#updateRecoveryMetadata(root, cursor, read.events, readFromSeq === 0)
         continue
       }
 
@@ -562,7 +562,7 @@ export class DshV2GapScanner {
           this.#settledTails.delete(root.lifecycleKey)
         }
       }
-      await this.#updateRecoveryMetadata(root, cursor, read.events, mustValidatePrefix)
+      await this.#updateRecoveryMetadata(root, cursor, read.events, readFromSeq === 0)
       if (this.#now() - startedAt >= GAP_SCAN_TIME_SLICE_MS) break
     }
 

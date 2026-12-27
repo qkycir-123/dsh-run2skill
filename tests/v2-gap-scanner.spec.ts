@@ -395,6 +395,38 @@ describe('DshV2GapScanner', () => {
     expect(observeTurn.mock.calls.filter(([h]) => h.id === bad.id).map(([, , seq]) => seq)).toEqual([9])
   })
 
+  it.each([false, true])('validates the next revision after restoring a fence (new turn: %s)', async hasTurn => {
+    const domain = createMemoryRun2skillV2Domain()
+    const persisted = persistenceFixture(turn(0, 0))
+    vi.spyOn(persisted, 'readFrom').mockRejectedValueOnce(
+      Object.assign(new Error('invalid'), { name: 'SessionPersistenceCorruptionError' }),
+    )
+    const observed: number[] = []
+    const scanner = new DshV2GapScanner(new DshSessionGapReader(persisted), domain, {
+      async observeTurn(_header, _events, end) {
+        observed.push(end)
+        const global = domain.global.get()
+        const current = global.sessions[lifecycleKey()]!
+        await domain.global.set({
+          ...global,
+          sessions: { [lifecycleKey()]: { ...current, observedThroughTurnEndSeq: end } },
+        })
+        return { status: 'OBSERVED' }
+      },
+    }, { resolve: async () => ({ status: 'UNAVAILABLE' }) }, new RuntimeNotices(), {
+      activationFenceTime: CREATED_AT + 5,
+    })
+    await expect(scanner.scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+    persisted.revision = 'repaired'
+    if (hasTurn) persisted.events.push(...turn(5, 1))
+    await expect(scanner.scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+    expect(observed).toEqual(hasTurn ? [9] : [])
+    persisted.revision = 'appended'
+    persisted.events.push(...turn(persisted.events.length, hasTurn ? 2 : 1))
+    await expect(scanner.scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+    expect(observed).toEqual(hasTurn ? [9, 14] : [9])
+  })
+
   it('skips a corrupt revision during catch-up, retries a changed revision and still fails on I/O', async () => {
     const domain = createMemoryRun2skillV2Domain()
     const persisted = persistenceFixture(turn(0, 0))
