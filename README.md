@@ -43,10 +43,10 @@ Run2Skill 把你在 DeepSeek Harness（DSH）里教给 Agent 的纠正、约束�
 
 ## 安装
 
-**Web（DSH 0.3.0-rc.4）** 需要 Node.js `^24.22.3 || >=26.13.1`、`pnpm` 和 `dsh`。Run2Skill `1.1.0` 也支持 DSH `0.2.2-rc.1`、`rc.3` 和 `rc.5`。
+**Web（DSH 0.3.0-rc.4）** 需要 Node.js `^24.22.3 || >=26.13.1`、`pnpm` 和 `dsh`。Run2Skill `1.1.1` 也支持 DSH `0.2.2-rc.1`、`rc.3` 和 `rc.5`。
 
 ```bash
-dsh plugin --profile web add dsh-run2skill@1.1.0
+dsh plugin --profile web add dsh-run2skill@1.1.1
 ```
 
 **Mac 桌面版（DSH 0.2.2-rc.3）**。首次打开 DSH 后，在应用菜单中选择 **管理 dsh 命令… → 安装**。完全退出应用，再在新终端运行。

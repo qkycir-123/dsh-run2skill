@@ -41,10 +41,10 @@ Run2Skill turns the corrections, constraints, and workflows you teach an Agent i
 
 ## Install
 
-**Web (DSH 0.3.0-rc.4)** requires Node.js `^24.22.3 || >=26.13.1`, `pnpm` and `dsh`. Run2Skill `1.1.0` also supports DSH `0.2.2-rc.1`, `rc.3` and `rc.5`.
+**Web (DSH 0.3.0-rc.4)** requires Node.js `^24.22.3 || >=26.13.1`, `pnpm` and `dsh`. Run2Skill `1.1.1` also supports DSH `0.2.2-rc.1`, `rc.3` and `rc.5`.
 
 ```bash
-dsh plugin --profile web add dsh-run2skill@1.1.0
+dsh plugin --profile web add dsh-run2skill@1.1.1
 ```
 
 **Mac Desktop (DSH 0.2.2-rc.3).** On first launch, use **Manage dsh Command… → Install** in the app menu. Quit DSH completely and run this in a new terminal.

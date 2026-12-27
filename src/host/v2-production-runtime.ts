@@ -1,6 +1,6 @@
 import type { DshLlmPort } from '../adapters/dsh-llm/restricted-learning-client.js'
 import { DshV2GapScanner } from '../adapters/dsh-session/v2-gap-scanner.js'
-import { DshSessionGapReader } from '../adapters/dsh-session/gap-reader.js'
+import { DshSessionGapReader, isCorruptSessionLog } from '../adapters/dsh-session/gap-reader.js'
 import {
   DshSessionActivityAdapter,
   type DshLiveAgentRegistryPort,
@@ -55,6 +55,7 @@ export interface DshV2ProductionRuntimeOptions<TView extends object> {
   readonly onSkillMutation?: (target: DshContextFileSystemTarget, version: string) => void
   readonly refreshView?: (view: TView) => TView
   readonly now?: () => number
+  readonly activationFenceTime?: number
 }
 
 function writableRoot<TView extends object>(
@@ -163,7 +164,10 @@ export class DshV2ProductionRuntime<TView extends object> implements RecoveryRun
       this.pipeline,
       options.workspace,
       options.notices,
-      options.now === undefined ? {} : { now: options.now },
+      {
+        ...(options.now === undefined ? {} : { now: options.now }),
+        ...(options.activationFenceTime === undefined ? {} : { activationFenceTime: options.activationFenceTime }),
+      },
     )
     this.proposals = new V2ProposalHostServices(domain, {
       llm: options.llm,
@@ -214,8 +218,9 @@ export class DshV2ProductionRuntime<TView extends object> implements RecoveryRun
     )
   }
 
-  async start(): Promise<void> {
-    const activation = await this.scanner.ensureActivated()
+  async start(signal?: AbortSignal): Promise<void> {
+    const activation = await this.scanner.ensureActivated(signal)
+    signal?.throwIfAborted()
     if (activation.status === 'UNAVAILABLE') throw new Error(activation.healthCode)
     if (activation.status !== 'COMPLETE') throw new Error('V2_ACTIVATION_INCOMPLETE')
     await this.purge.recover()
@@ -231,7 +236,14 @@ export class DshV2ProductionRuntime<TView extends object> implements RecoveryRun
     const classification = classifySessionRoot(candidate.header)
     if (classification.status === 'CHILD') return
     if (classification.status === 'UNAVAILABLE') throw new Error(classification.healthCode)
-    const durable = await this.options.persistence.readFrom(candidate.header.id, candidate.turnEndSeq)
+    let durable
+    try {
+      durable = await this.options.persistence.readFrom(candidate.header.id, candidate.turnEndSeq)
+    } catch (error) {
+      if (!isCorruptSessionLog(error)) throw error
+      this.options.notices.record({ healthCode: 'SESSION_LOG_CORRUPT', sessionId: candidate.header.id })
+      return
+    }
     const turnEnd = durable.events.find(event => (
       event.seq === candidate.turnEndSeq && event.type === 'turn/end'
     ))
@@ -245,6 +257,7 @@ export class DshV2ProductionRuntime<TView extends object> implements RecoveryRun
       const result = await this.scanner.scanBatch()
       if (result.status === 'UNAVAILABLE') throw new Error(result.healthCode)
       if (result.status === 'COMPLETE') {
+        if (this.scanner.isQuarantined(sessionLifecycleKey)) return
         const cursor = this.#domain.global.get().sessions[sessionLifecycleKey]
         if (cursor === undefined || cursor.observedThroughTurnEndSeq < candidate.turnEndSeq) {
           throw new Error('TURN_NOT_CAPTURED')

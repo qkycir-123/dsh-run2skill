@@ -65,6 +65,15 @@ function validSnapshot(snapshot: unknown): snapshot is SessionPersistenceSnapsho
     && validHeader(snapshot['header'])
 }
 
+// DSH supplies the error class from the host, possibly from another package instance.
+export function isCorruptSessionLog(error: unknown): boolean {
+  return error instanceof Error && (
+    error.name === 'SessionPersistenceCorruptionError' || error instanceof CorruptSessionLogError
+  )
+}
+
+class CorruptSessionLogError extends Error {}
+
 export class DshSessionGapReader {
   constructor(private readonly persistence: DshSessionPersistencePort | SessionPersistencePort) {}
 
@@ -144,8 +153,10 @@ export class DshSessionGapReader {
           events: cloneEvents(read.events),
         }
       }
-    } catch {
-      result = unavailable
+    } catch (error) {
+      result = !signal?.aborted && isCorruptSessionLog(error)
+        ? { ...unavailable, healthCode: 'SESSION_LOG_CORRUPT' }
+        : unavailable
     }
     if (handle !== undefined) {
       try {
@@ -178,7 +189,10 @@ export class DshSessionPersistenceAdapter implements SessionPersistencePort {
     signal?: AbortSignal,
   ): Promise<{ readonly meta: DshSessionHeader; readonly events: readonly DshSessionEvent[] }> {
     const result = await this.#reader.readFrom(sessionId, fromSeq, signal)
-    if (result.status === 'UNAVAILABLE') throw new Error(result.healthCode)
+    if (result.status === 'UNAVAILABLE') {
+      if (result.healthCode === 'SESSION_LOG_CORRUPT') throw new CorruptSessionLogError(result.healthCode)
+      throw new Error(result.healthCode)
+    }
     return { meta: result.header, events: result.events }
   }
 }
