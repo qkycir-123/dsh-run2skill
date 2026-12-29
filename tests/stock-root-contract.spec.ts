@@ -78,6 +78,7 @@ describe('stock DSH root contract', () => {
         'ee7045e0f3df05c92f00900aa25f288778ca1e81bdaa35d4e151f1513fce3e16',
         '6ef17d769662784848918287d7b115566a080e8a89a0e8683075e21be6fdcdd7',
         '067d48ad70cdf3a165f7b2a0146815f8753d48b57a1c09730acc4e7ee20d6a58',
+        'b041736dfcf8ae8c5151139442462ac7d5926a8c4e4166ee5513fe27d2309fee',
       ],
     })
   })

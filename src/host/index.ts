@@ -240,32 +240,28 @@ export class Run2skillRuntimeFactory implements RecoveryRuntimeFactory {
     if (workspaceId === undefined || this.context.workspaceRegistry.get === undefined) {
       throw new PurgeError('PURGE_SCOPE_UNAVAILABLE')
     }
-    const workspace = this.context.workspaceRegistry.get(workspaceId)
-    if (
-      workspace === undefined
-      || workspace.id !== workspaceId
-      || (workspace.status !== undefined && await workspace.status() !== 'ok')
-    ) throw new PurgeError('PURGE_SCOPE_UNAVAILABLE')
-    const agentScope = this.scopes.resolveUniqueCwd(workspace.path)
+    const workspace = await new DshWorkspaceBindingResolver(this.context.workspaceRegistry).current(workspaceId)
+    if (!workspace) throw new PurgeError('PURGE_SCOPE_UNAVAILABLE')
+    const agentScope = this.scopes.resolveUniqueCwd(workspace.canonicalPath)
     if (agentScope.status !== 'AVAILABLE') throw new PurgeError('PURGE_SCOPE_UNAVAILABLE')
     const configuration = this.#stockConfigurations.get(agentScope.agent)
     if (configuration === undefined) throw new PurgeError('PURGE_SCOPE_UNAVAILABLE')
     const root = this.#stockRootResolver.resolve({
       scope: 'PROJECT',
-      workspaceBinding: { workspaceId, canonicalPath: workspace.path },
+      workspaceBinding: { workspaceId, canonicalPath: workspace.canonicalPath },
       configuration,
     })
     if (root.status !== 'SUPPORTED') throw new PurgeError('PURGE_SCOPE_UNAVAILABLE')
     return {
       scope: 'PROJECT',
       workspaceId,
-      canonicalWorkspacePath: workspace.path,
+      canonicalWorkspacePath: workspace.canonicalPath,
       workspaceObservedAt: new Date().toISOString(),
       canonicalRootPath: root.declaredRootPath,
       rootContractVersion: 'stock-dsh-web-default-roots-v1',
       resolverVersion: 'stock-root-resolver-v2',
       resolutionContractDigest: deriveStockResolutionContractDigest(root, {
-        kind: 'WORKSPACE', workspaceId, canonicalPath: workspace.path,
+        kind: 'WORKSPACE', workspaceId, canonicalPath: workspace.canonicalPath,
       }),
     }
   }
@@ -694,7 +690,7 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
     const configuration = await this.#stockConfigurations.capture(agent)
     if (configuration === undefined) throw new Error('V2_ROOT_CONFIGURATION_UNAVAILABLE')
     const header = agent.session.header as DshSessionHeader
-    const workspaceBinding = await this.#workspaceBinding(header.cwd)
+    const workspaceBinding = await this.#workspaceBinding(header.cwd, header.id)
     if (workspaceBinding === undefined) this.#workspaceBindings.delete(agent)
     else this.#workspaceBindings.set(agent, workspaceBinding)
     const presetId = configuration.presetId ?? header.agentPreset
@@ -750,7 +746,7 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
         event.type === 'turn/end' || event.type === 'working-directory/change'
       )) return undefined
       if (header.cwd === undefined) return { sessionId }
-      const workspace = await new DshWorkspaceBindingResolver(this.context.workspaceRegistry).resolve(header.cwd)
+      const workspace = await new DshWorkspaceBindingResolver(this.context.workspaceRegistry).resolve(header.cwd, header.id)
       if (workspace.status === 'UNAVAILABLE') return undefined
       return workspace.status === 'BOUND'
         ? { sessionId, workspaceBinding: { workspaceId: workspace.workspaceId, canonicalPath: workspace.canonicalPath } }
@@ -761,19 +757,12 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
   }
 
   async resolveCurrentWorkspace(workspaceId: string) {
-    const workspace = this.context.workspaceRegistry.get?.(workspaceId)
-    if (
-      workspace === undefined
-      || workspace.id !== workspaceId
-      || workspace.path.length === 0
-      || (workspace.status !== undefined && await workspace.status() !== 'ok')
-    ) return undefined
-    return { workspaceId: workspace.id, canonicalPath: workspace.path }
+    return new DshWorkspaceBindingResolver(this.context.workspaceRegistry).current(workspaceId)
   }
 
-  async #workspaceBinding(cwd: string | undefined): Promise<StockWorkspaceContractBinding | undefined> {
+  async #workspaceBinding(cwd: string | undefined, sessionId: string): Promise<StockWorkspaceContractBinding | undefined> {
     if (cwd === undefined) return undefined
-    const binding = await new DshWorkspaceBindingResolver(this.context.workspaceRegistry).resolve(cwd)
+    const binding = await new DshWorkspaceBindingResolver(this.context.workspaceRegistry).resolve(cwd, sessionId)
     return binding.status === 'BOUND'
       ? { workspaceId: binding.workspaceId, canonicalPath: binding.canonicalPath }
       : undefined
@@ -824,7 +813,7 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
         )
         if (retained === undefined) continue
         try {
-          const workspaceBinding = await this.#workspaceBinding(header.cwd)
+          const workspaceBinding = await this.#workspaceBinding(header.cwd, header.id)
           this.#rememberDormantSession(header, retained.lease.key, retained.configuration, workspaceBinding)
         } finally {
           await retained.lease[Symbol.asyncDispose]()

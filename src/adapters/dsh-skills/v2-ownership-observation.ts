@@ -65,6 +65,7 @@ const SUPPORTED_TURN_EVENTS = new Set([
   // DSH emits these control-plane records inside the Turn envelope.
   // They track settings and Session activity; the tool/call + tool/result pairs remain the
   // authoritative evidence for filesystem activity.
+  'environment/change', // DSH 0.4 records the environment ID here, not a cwd change or file write.
   'team/mode', 'agent/inbox/spliced', 'session/title', 'session/title-llm-request',
   'system/message', 'session-log-deepseek/delivery-accepted', 'model/selection',
   'job/registered', 'job/settled',

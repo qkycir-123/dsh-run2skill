@@ -35,6 +35,7 @@ const SUPPORTED_TURN_EVENT_TYPES = new Set([
   'session-log-deepseek/delivery-accepted',
   'job/registered', // Host bookkeeping; tool results remain the execution evidence.
   'job/settled',
+  'environment/change', // DSH 0.4 records the environment ID here, not a cwd change or file write.
   'team/mode', // Session setting; it supplies no turn evidence.
   'model/selection', // Only request/header supplies the route actually used.
   'assistant/chunk',
@@ -396,12 +397,13 @@ function projectRoute(
 }
 
 async function projectScope(
+  sessionId: string,
   cwd: string | undefined,
   workspace: WorkspaceBindingPort,
 ): Promise<TurnObservationV2['scopeBinding']> {
   if (cwd === undefined) return { status: 'UNRESOLVED', reason: 'NO_CWD' }
   try {
-    const resolution = await workspace.resolve(cwd)
+    const resolution = await workspace.resolve(cwd, sessionId)
     if (resolution.status !== 'BOUND') {
       return {
         status: 'UNRESOLVED',
@@ -460,7 +462,7 @@ export async function projectDshTurnObservationV2(
   const assistant = projectAssistantSummary(turnEvents, observed.turn)
   const tools = projectToolSummaries(turnEvents, observed.turn)
   const route = projectRoute(sessionEvents, observed.turnEndSeq, inheritedRoute)
-  const scopeBinding = await projectScope(header.cwd, workspace)
+  const scopeBinding = await projectScope(header.id, header.cwd, workspace)
   const complete = direct.complete && assistant.complete && tools.complete && route.complete
   const directUserEvidence = complete ? direct.value.evidence : []
   const evidenceDigest = sha256Utf8(canonicalJson(directUserEvidence))
