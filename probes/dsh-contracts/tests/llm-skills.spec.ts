@@ -15,6 +15,7 @@ import type {
   StreamChunk,
   TokenUsage,
 } from '@deepseek-ai/dsh-llm'
+import { DshWorkspaceBindingResolver } from '../src/adapters/dsh-workspace/binding.js'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import mountSessionStore, { createSession, requestHeader } from './session-fixture.js'
@@ -441,13 +442,17 @@ describe('CP-SKL-001 and CP-ROOT-001 catalog and root parity', () => {
     try {
       const workspace = await mount.ctx.workspaceRegistry.create(project)
       const canonicalProject = await realpath(project)
-      expect(workspace.path).toBe(canonicalProject)
-      expect(await workspace.status()).toBe('ok')
+      const resolver = new DshWorkspaceBindingResolver(mount.ctx.workspaceRegistry)
+      const binding = await resolver.current(workspace.id)
+      expect(binding?.canonicalPath).toBe(canonicalProject)
+      const workspacePath = binding!.canonicalPath
+      await expect(resolver.resolve(project)).resolves.toEqual({ status: 'BOUND', ...binding })
+      if ('status' in workspace) expect(await workspace.status()).toBe('ok')
       expect(await mount.ctx.workspaceRegistry.resolveByPath(project)).toBe(workspace)
 
-      const initial = await mount.ctx.skills.snapshot({ cwd: workspace.path })
+      const initial = await mount.ctx.skills.snapshot({ cwd: workspacePath })
       expect(initial.complete).toBe(true)
-      expect((await new DshSkillCatalogAdapter(mount.ctx.skills).snapshot({ cwd: workspace.path })).roots)
+      expect((await new DshSkillCatalogAdapter(mount.ctx.skills).snapshot({ cwd: workspacePath })).roots)
         .toBeUndefined()
       expect(initial.skills.map(skill => skill.name)).toEqual([
         'bundled-provider-skill',
@@ -460,13 +465,13 @@ describe('CP-SKL-001 and CP-ROOT-001 catalog and root parity', () => {
         provider: 'filesystem',
         source: 'project-dsh',
         description: 'Project wins',
-        resourceBase: { kind: 'directory', path: join(workspace.path, '.dsh', 'skills', 'same-skill') },
+        resourceBase: { kind: 'directory', path: join(workspacePath, '.dsh', 'skills', 'same-skill') },
       })
       expect(initial.skills.some(skill => skill.name === 'hidden-system')).toBe(false)
       expect(initial.skills.find(skill => skill.name === 'flat-skill')).toMatchObject({
         provider: 'filesystem',
         source: 'project-dsh',
-        resourceBase: { kind: 'directory', path: join(workspace.path, '.dsh', 'skills') },
+        resourceBase: { kind: 'directory', path: join(workspacePath, '.dsh', 'skills') },
       })
       expect(initial.skills.find(skill => skill.name === 'runtime-skill')).toMatchObject({
         provider: 'runtime',
@@ -478,13 +483,13 @@ describe('CP-SKL-001 and CP-ROOT-001 catalog and root parity', () => {
         resourceBase: { kind: 'opaque', description: 'plugin-owned resources' },
       })
 
-      const expectedProjectRoot = join(workspace.path, '.dsh', 'skills')
+      const expectedProjectRoot = join(workspacePath, '.dsh', 'skills')
       const expectedUserRoot = join(resolveDshHome(dshHome, {}), 'skills')
-      const projectSkill = await mount.ctx.skills.get('same-skill', { cwd: workspace.path })
-      const flatSkill = await mount.ctx.skills.get('flat-skill', { cwd: workspace.path })
-      const runtimeSkill = await mount.ctx.skills.get('runtime-skill', { cwd: workspace.path })
-      const bundledProviderSkill = await mount.ctx.skills.get('bundled-provider-skill', { cwd: workspace.path })
-      const userSkill = await mount.ctx.skills.get('user-only', { cwd: workspace.path })
+      const projectSkill = await mount.ctx.skills.get('same-skill', { cwd: workspacePath })
+      const flatSkill = await mount.ctx.skills.get('flat-skill', { cwd: workspacePath })
+      const runtimeSkill = await mount.ctx.skills.get('runtime-skill', { cwd: workspacePath })
+      const bundledProviderSkill = await mount.ctx.skills.get('bundled-provider-skill', { cwd: workspacePath })
+      const userSkill = await mount.ctx.skills.get('user-only', { cwd: workspacePath })
       expect(projectSkill).toMatchObject({
         source: 'project-dsh',
         path: join(expectedProjectRoot, 'same-skill', 'SKILL.md'),
@@ -514,20 +519,20 @@ describe('CP-SKL-001 and CP-ROOT-001 catalog and root parity', () => {
         list: async () => ({ candidates: [], complete: false }),
         get: async () => undefined,
       }))
-      expect((await mount.ctx.skills.snapshot({ cwd: workspace.path })).complete).toBe(false)
+      expect((await mount.ctx.skills.snapshot({ cwd: workspacePath })).complete).toBe(false)
       disposeIncomplete()
-      expect((await mount.ctx.skills.snapshot({ cwd: workspace.path })).complete).toBe(true)
+      expect((await mount.ctx.skills.snapshot({ cwd: workspacePath })).complete).toBe(true)
 
       const changesBeforeWrite = changes
       await writeSkill(expectedProjectRoot, 'same-skill', 'Project refreshed', 'Project body v2.')
       const refreshed = await waitUntil(
-        () => mount.ctx.skills.snapshot({ cwd: workspace.path }),
+        () => mount.ctx.skills.snapshot({ cwd: workspacePath }),
         snapshot => snapshot.complete
           && snapshot.skills.find(skill => skill.name === 'same-skill')?.description === 'Project refreshed',
       )
       expect(refreshed.complete).toBe(true)
       expect(changes).toBeGreaterThan(changesBeforeWrite)
-      expect(await mount.ctx.skills.get('same-skill', { cwd: workspace.path })).toMatchObject({
+      expect(await mount.ctx.skills.get('same-skill', { cwd: workspacePath })).toMatchObject({
         content: 'Project body v2.',
         path: join(expectedProjectRoot, 'same-skill', 'SKILL.md'),
       })

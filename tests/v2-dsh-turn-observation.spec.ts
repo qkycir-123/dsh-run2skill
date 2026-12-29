@@ -144,8 +144,8 @@ describe('DSH TurnObservationV2 projection', () => {
     expect(result.status).toBe('UNAVAILABLE')
   })
 
-  it.each(['system/message', 'session-log-deepseek/delivery-accepted', 'model/selection'])(
-    'observes a completed Desktop turn containing %s without treating it as user evidence',
+  it.each(['environment/change', 'system/message', 'session-log-deepseek/delivery-accepted', 'model/selection'])(
+    'observes a completed turn containing %s without treating it as user evidence',
     async type => {
       const events = insertTurnEvent(completeTurn(), 'step/start', {
         type,
@@ -153,7 +153,9 @@ describe('DSH TurnObservationV2 projection', () => {
           ? { message: { id: 'system-desktop', role: 'system', content: [{ type: 'text', text: 'SYSTEM_ONLY_FIXTURE' }] }, surfaceOp: 'append' }
           : type === 'model/selection'
             ? { provider: 'selector-only-provider', model: 'selector-only-model', reasoningEffort: 'high' }
-            : { sessionId: header.id, throughSeq: 1, sessionFormatVersion: 4 },
+            : type === 'environment/change'
+              ? { id: 'SYSTEM_ONLY_FIXTURE' }
+              : { sessionId: header.id, throughSeq: 1, sessionFormatVersion: 4 },
       })
       const result = await projectDshTurnObservationV2(header, events, events.at(-1)!.seq, workspace)
       expect(result.status).toBe('OBSERVED')

@@ -17,7 +17,7 @@ export type WorkspaceResolution =
   | { readonly status: 'UNREGISTERED' | 'UNAVAILABLE' }
 
 export interface WorkspaceBindingPort {
-  resolve(cwd: string): Promise<WorkspaceResolution>
+  resolve(cwd: string, sessionId?: string): Promise<WorkspaceResolution>
 }
 
 export interface DurableTurnInput {

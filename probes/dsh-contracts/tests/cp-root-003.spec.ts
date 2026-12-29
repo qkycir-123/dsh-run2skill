@@ -343,7 +343,9 @@ async function setupCase(scope: Scope, decision: Decision) {
   }
   try {
     const workspace = await mount.ctx.workspaceRegistry.create(canonicalProject)
-    const view = { cwd: workspace.path, scope: mount.agent }
+    const binding = await new DshWorkspaceBindingResolver(mount.ctx.workspaceRegistry).current(workspace.id)
+    expect(binding?.canonicalPath).toBe(canonicalProject)
+    const view = { cwd: binding!.canonicalPath, scope: mount.agent }
     const skills = new DshSkillCatalogAdapter<SkillView>(mount.ctx.skills)
     const builder = makeBuilder(skills, mount.ctx.workspaceRegistry, mount.agent, rootResolver)
     const learned = await learnedFor(skills, view, workspace.id, scope, decision)
