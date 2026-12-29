@@ -387,4 +387,57 @@ describe('Host plugin v2 production cutover', () => {
     await expect(dispose()).resolves.toBeUndefined()
     expect(close).toHaveBeenCalledOnce()
   })
+
+  it('bounds plugin unload when a history read ignores abort', async () => {
+    vi.useFakeTimers()
+    const domain = createMemoryRun2skillV2Domain()
+    const close = vi.spyOn(domain, 'close')
+    const gate = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<void>()
+    let signal: AbortSignal | undefined
+    let remote: Run2skillRemoteService | undefined
+    const context = {
+      ...services(),
+      sessionPersistence: {
+        async list(options?: { signal?: AbortSignal }) {
+          signal = options?.signal
+          entered.resolve()
+          await gate.promise
+          return []
+        },
+        async open() { throw new Error('unused') },
+      },
+      storageDomain: { async open() { return domain } },
+      workspaceRegistry: { async resolveByPath() { return undefined } },
+      reflect: { provide(key: string, service: unknown) {
+        if (key === 'run2skillRemote') remote = service as Run2skillRemoteService
+      } },
+      on() {},
+    }
+    try {
+      const starting = apply(context, {})
+      await entered.promise
+      let activated = false
+      void starting.then(() => { activated = true })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(activated).toBe(true)
+      await expect(remote?.query(
+        { endpoint: 'observe-summary', payload: { apiVersion: 1 } }, new AbortController().signal,
+      )).resolves.toMatchObject({ ok: true, value: { status: 'RECOVERING' } })
+
+      const dispose = await starting
+      const disposing = dispose()
+      expect(signal?.aborted).toBe(true)
+      let disposed = false
+      void disposing.then(() => { disposed = true })
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(disposed).toBe(true)
+      expect(close).not.toHaveBeenCalled()
+      gate.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(close).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
