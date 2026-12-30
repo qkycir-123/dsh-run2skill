@@ -12,11 +12,11 @@
 - publication 跨平台探针需要带 Node.js 的 WSL2/Linux；
 - 安装生命周期探针需要 Microsoft Edge、Google Chrome 或 DSH Playwright 可用的 Chromium。
 
-准备一个官方、干净、固定 commit 的 DSH checkout。当前源码候选覆盖 `0.2.2-rc.1`、`0.2.2-rc.3`、`0.2.2-rc.5`、`0.3.0-rc.4` 和 `0.4.0-rc.1`。下方以 `0.4.0-rc.1` 为例：
+准备一个官方、干净、固定 commit 的 DSH checkout。当前源码候选覆盖 `0.2.2-rc.1`、`0.2.2-rc.3`、`0.2.2-rc.5`、`0.3.0-rc.4`、`0.4.0-rc.1` 和 `0.4.0-rc.2`。下方以 `0.4.0-rc.2` 为例：
 
 ```powershell
 git clone https://github.com/deepseek-ai/deepseek-harness.git <dsh-source>
-git -C <dsh-source> checkout a27af8b2726eccfcbdbffc1c79b5100248bb81bc
+git -C <dsh-source> checkout 29eacede0b60be1d4943f53ab40854d55a207ffd
 git -C <dsh-source> status --porcelain
 ```
 
@@ -27,8 +27,8 @@ git -C <dsh-source> status --porcelain
 在 dsh-run2skill 仓库根目录执行：
 
 ```powershell
-powershell -File probes/run-dsh-contract-probes.ps1 -DshSource <dsh-source> -ExpectedDshHead a27af8b2726eccfcbdbffc1c79b5100248bb81bc
-powershell -File probes/run-dsh-rc2-profile-probe.ps1 -DshSource <dsh-source> -ExpectedDshHead a27af8b2726eccfcbdbffc1c79b5100248bb81bc
+powershell -File probes/run-dsh-contract-probes.ps1 -DshSource <dsh-source> -ExpectedDshHead 29eacede0b60be1d4943f53ab40854d55a207ffd
+powershell -File probes/run-dsh-rc2-profile-probe.ps1 -DshSource <dsh-source> -ExpectedDshHead 29eacede0b60be1d4943f53ab40854d55a207ffd
 powershell -File probes/run-publication-contract-probe.ps1
 ```
 

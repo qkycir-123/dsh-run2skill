@@ -32,6 +32,8 @@ jobs:
             head: 22a53e17f6b4c38096bfa655da76c46f2f9887b3
           - version: 0.4.0-rc.1
             head: a27af8b2726eccfcbdbffc1c79b5100248bb81bc
+          - version: 0.4.0-rc.2
+            head: 29eacede0b60be1d4943f53ab40854d55a207ffd
     env:
       DSH_HEAD: ${{ matrix.head }}
     runs-on: ubuntu-latest
@@ -68,6 +70,8 @@ jobs:
             head: 22a53e17f6b4c38096bfa655da76c46f2f9887b3
           - version: 0.4.0-rc.1
             head: a27af8b2726eccfcbdbffc1c79b5100248bb81bc
+          - version: 0.4.0-rc.2
+            head: 29eacede0b60be1d4943f53ab40854d55a207ffd
     env:
       DSH_HEAD: ${{ matrix.head }}
     runs-on: ubuntu-latest
