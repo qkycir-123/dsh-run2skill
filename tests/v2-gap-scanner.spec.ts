@@ -449,6 +449,160 @@ describe('DshV2GapScanner', () => {
     expect(read).toHaveBeenCalledTimes(3)
   })
 
+  it.each([
+    ['SessionFormatError not-started error', () => Object.assign(
+      new Error('not-started error requires an object'), { name: 'SessionFormatError' },
+    )],
+    ['SessionFormatError protected first surface head', () => Object.assign(
+      new Error('system/message requires a protected first surface head'), { name: 'SessionFormatError' },
+    )],
+    ['SessionFormatUnsupportedError', () => Object.assign(
+      new Error('unsupported session format'), { name: 'SessionFormatUnsupportedError' },
+    )],
+    ['plain corrupt log error', () => new Error(
+      'corrupt session log "C:\\\\private\\\\log.jsonl": unexpected token',
+    )],
+    ['plain stored identity mismatch error', () => new Error(
+      'stored session identity mismatch: requested "broken", header contains "other"',
+    )],
+  ])('isolates %s for one session while continuing the others', async (_label, failure) => {
+    const domain = createMemoryRun2skillV2Domain()
+    const notices = new RuntimeNotices()
+    const bad = header('broken')
+    const good = header('healthy')
+    let revision = 'bad-1'
+    const reader = new DshSessionGapReader(new DshSessionPersistenceAdapter({
+      list: async () => [{ header: bad, revision }, { header: good, revision: 'healthy' }],
+      open: async id => ({
+        header: id === bad.id ? bad : good,
+        read: async (offset = 0) => {
+          if (id === bad.id && revision === 'bad-1') throw failure()
+          const events = [...turn(0, 0), ...turn(5, 1)]
+          return { eventState: 'detached', events: events.slice(offset) }
+        },
+        close: async () => undefined,
+      }),
+    }))
+    const observeTurn = vi.fn(async (
+      _header: DshSessionHeader,
+      _events: readonly DshSessionEvent[],
+      _turnEndSeq: number,
+    ) => ({ status: 'OBSERVED' as const }))
+    const scanner = () => new DshV2GapScanner(reader, domain, { observeTurn }, {
+      resolve: async () => ({ status: 'UNAVAILABLE' }),
+    }, notices, { activationFenceTime: CREATED_AT + 5 })
+    const first = scanner()
+    await expect(first.scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+    expect(first.isQuarantined(lifecycleKeyFor(bad))).toBe(true)
+    expect(observeTurn.mock.calls.map(([h, , seq]) => [h.id, seq])).toEqual([['healthy', 9]])
+    expect(notices.list()).toContainEqual(expect.objectContaining({
+      healthCode: 'SESSION_LOG_CORRUPT', sessionId: bad.id,
+    }))
+    expect(JSON.stringify(notices.list())).not.toContain('private')
+    expect(domain.global.get().sessions[lifecycleKeyFor(bad)]).toBeUndefined()
+    expect(domain.global.get().activation?.deferredSessionFences?.[lifecycleKeyFor(bad)])
+      .toBe(CREATED_AT + 5)
+
+    revision = 'bad-2'
+    await expect(scanner().scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+    expect(observeTurn.mock.calls.filter(([h]) => h.id === bad.id).map(([, , seq]) => seq)).toEqual([9])
+    expect(domain.global.get().activation?.deferredSessionFences).toBeUndefined()
+  })
+
+  it.each(['missing sequence', 'duplicate turn start'])(
+    'isolates a locally malformed log (%s) during activation and after repair',
+    async kind => {
+      const domain = createMemoryRun2skillV2Domain()
+      const notices = new RuntimeNotices()
+      const bad = header('broken')
+      const good = header('healthy')
+      let revision = 'bad-1'
+      const malformed = () => {
+        const events = [...turn(0, 0), ...turn(5, 1)]
+        if (kind === 'missing sequence') return events.filter(event => event.seq !== 5)
+        events[1] = { type: 'turn/start', seq: 1, time: CREATED_AT + 1, data: { turn: 1 } }
+        return events
+      }
+      const reader = new DshSessionGapReader(new DshSessionPersistenceAdapter({
+        list: async () => [{ header: bad, revision }, { header: good, revision: 'healthy' }],
+        open: async id => ({
+          header: id === bad.id ? bad : good,
+          read: async (offset = 0) => {
+            const events = id === bad.id && revision === 'bad-1'
+              ? malformed()
+              : [...turn(0, 0), ...turn(5, 1)]
+            return { eventState: 'detached', events: events.slice(offset) }
+          },
+          close: async () => undefined,
+        }),
+      }))
+      const observeTurn = vi.fn(async (
+        _header: DshSessionHeader,
+        _events: readonly DshSessionEvent[],
+        _turnEndSeq: number,
+      ) => ({ status: 'OBSERVED' as const }))
+      const scanner = () => new DshV2GapScanner(reader, domain, { observeTurn }, {
+        resolve: async () => ({ status: 'UNAVAILABLE' }),
+      }, notices, { activationFenceTime: CREATED_AT + 5 })
+      const first = scanner()
+      await expect(first.scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+      expect(first.isQuarantined(lifecycleKeyFor(bad))).toBe(true)
+      expect(observeTurn.mock.calls.map(([h, , seq]) => [h.id, seq])).toEqual([['healthy', 9]])
+      expect(notices.list()).toContainEqual(expect.objectContaining({
+        healthCode: 'SESSION_LOG_CORRUPT', sessionId: bad.id,
+      }))
+      expect(domain.global.get().sessions[lifecycleKeyFor(bad)]).toBeUndefined()
+
+      revision = 'bad-2'
+      await expect(scanner().scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+      expect(observeTurn.mock.calls.filter(([h]) => h.id === bad.id).map(([, , seq]) => seq)).toEqual([9])
+      expect(domain.global.get().activation?.deferredSessionFences).toBeUndefined()
+    },
+  )
+
+  it('quarantines one session with a malformed catch-up log and still observes the others', async () => {
+    const domain = createMemoryRun2skillV2Domain()
+    const notices = new RuntimeNotices()
+    const bad = header('broken')
+    const good = header('healthy')
+    let badRevision = 'bad-1'
+    let badEvents = [...turn(0, 0)]
+    const goodEvents = [...turn(0, 0)]
+    const reader = new DshSessionGapReader(new DshSessionPersistenceAdapter({
+      list: async () => [{ header: bad, revision: badRevision }, { header: good, revision: 'healthy-1' }],
+      open: async id => ({
+        header: id === bad.id ? bad : good,
+        read: async (offset = 0) => {
+          const events = id === bad.id ? badEvents : goodEvents
+          return { eventState: 'detached', events: events.slice(offset) }
+        },
+        close: async () => undefined,
+      }),
+    }))
+    const observeTurn = vi.fn(async (
+      _header: DshSessionHeader,
+      _events: readonly DshSessionEvent[],
+      _turnEndSeq: number,
+    ) => ({ status: 'OBSERVED' as const }))
+    const scanner = new DshV2GapScanner(reader, domain, { observeTurn }, {
+      resolve: async () => ({ status: 'UNAVAILABLE' }),
+    }, notices, { activationFenceTime: CREATED_AT + 5 })
+    await expect(scanner.scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+    observeTurn.mockClear()
+
+    badRevision = 'bad-2'
+    badEvents = [...turn(0, 0), ...turn(6, 1)]
+    goodEvents.push(...turn(5, 1))
+    await expect(scanner.scanBatch()).resolves.toMatchObject({ status: 'COMPLETE' })
+    expect(scanner.isQuarantined(lifecycleKeyFor(bad))).toBe(true)
+    expect(observeTurn.mock.calls.map(([h, , seq]) => [h.id, seq])).toEqual([['healthy', 9]])
+    expect(notices.list()).toContainEqual(expect.objectContaining({
+      healthCode: 'SESSION_LOG_CORRUPT', sessionId: bad.id,
+    }))
+    expect(domain.global.get().sessions[lifecycleKeyFor(bad)])
+      .toMatchObject({ observedThroughTurnEndSeq: 4 })
+  })
+
   it('quarantines a corrupt route reread without consuming the pending turn', async () => {
     const domain = createMemoryRun2skillV2Domain()
     const persisted = persistenceFixture(turn(0, 0))
@@ -821,6 +975,37 @@ describe('DshV2GapScanner', () => {
     await expect(scanner.scanBatch()).resolves.toMatchObject({
       status: 'COMPLETE', processedSessions: 0, processedEvents: 0,
     })
+  })
+
+  it.each(['catch-up', 'route'])('discards a late %s read after cancellation', async phase => {
+    const domain = createMemoryRun2skillV2Domain()
+    const persisted = persistenceFixture(turn(0, 0))
+    const reader = new DshSessionGapReader(persisted)
+    await activateFreshRun2skillV2(domain, reader)
+    const entered = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    persisted.events.push(...turnWithoutRoute(5, 1))
+    const original = persisted.readFrom.bind(persisted)
+    vi.spyOn(persisted, 'readFrom').mockImplementation(async (id, fromSeq) => {
+      if (fromSeq === (phase === 'catch-up' ? 5 : 0)) {
+        entered.resolve()
+        await gate.promise
+      }
+      return original(id, fromSeq)
+    })
+    const observeTurn = vi.fn(async () => ({ status: 'OBSERVED' as const }))
+    const scanner = new DshV2GapScanner(reader, domain, { observeTurn }, {
+      resolve: async () => ({ status: 'UNAVAILABLE' }),
+    }, new RuntimeNotices())
+    const write = vi.spyOn(domain.global, 'set')
+    const scan = scanner.scanBatch(controller.signal)
+    await entered.promise
+    controller.abort()
+    gate.resolve()
+    await expect(scan).rejects.toBe(controller.signal.reason)
+    expect(observeTurn).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
   })
 })
 

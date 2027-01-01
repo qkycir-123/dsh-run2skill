@@ -4,6 +4,7 @@ import { DurableCaptureStore } from '../src/adapters/dsh-storage/durable-capture
 import type { GapScanResult } from '../src/application/capture/bounded-gap-scanner.js'
 import {
   BACKEND_HEALTH_PROBE_INTERVAL_MS,
+  CAPTURE_DISPOSE_RECOVERY_MS,
   CAPTURE_QUEUE_LIMIT,
   RecoveryLifecycle,
 } from '../src/application/capture/recovery-lifecycle.js'
@@ -298,6 +299,87 @@ describe('RecoveryLifecycle', () => {
     await starting
 
     expect(order).toEqual(['scan-exit', 'close'])
+  })
+
+  it('bounds disposal when a startup scan ignores abort', async () => {
+    let enteredScan: (() => void) | undefined
+    const scanEntered = new Promise<void>((resolve) => { enteredScan = resolve })
+    const close = vi.fn(async () => undefined)
+    const waits: number[] = []
+    const activeRuntime = {
+      scanner: {
+        ensureActivated: async () => completeScan,
+        scanBatch: async () => {
+          enteredScan?.()
+          return await new Promise<GapScanResult>(() => undefined)
+        },
+      },
+      processCandidate: async () => undefined,
+      close,
+    }
+    const lifecycle = new RecoveryLifecycle(
+      { open: async () => activeRuntime },
+      candidateKey,
+      new RuntimeNotices({ now: () => 0 }),
+      {
+        waitFor: async (_pending, timeoutMs) => {
+          waits.push(timeoutMs)
+          return false
+        },
+      },
+    )
+
+    void lifecycle.start()
+    await scanEntered
+    await lifecycle.dispose()
+
+    expect(lifecycle.status).toBe('DISPOSED')
+    expect(waits).toEqual([CAPTURE_DISPOSE_RECOVERY_MS])
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('degrades with bounded probe backoff while activation stays unavailable and recovers later', async () => {
+    const timers: Array<{ callback: () => void; delay: number }> = []
+    let available = false
+    const unavailableScan: GapScanResult = {
+      status: 'UNAVAILABLE',
+      healthCode: 'SESSION_LOG_UNAVAILABLE',
+      processedSessions: 0,
+      processedEvents: 0,
+      maxReadFromLatencyMs: 0,
+      peakHeapBytes: 0,
+    }
+    const notices = new RuntimeNotices({ now: () => 0 })
+    const lifecycle = new RecoveryLifecycle(
+      {
+        open: async () => runtime({
+          ensureActivated: async () => available ? completeScan : unavailableScan,
+        }),
+      },
+      candidateKey,
+      notices,
+      {
+        schedule(callback, delay) {
+          timers.push({ callback, delay })
+          return callback
+        },
+      },
+    )
+    await lifecycle.start()
+
+    expect(lifecycle.status).toBe('DEGRADED')
+    expect(notices.list()).toContainEqual(expect.objectContaining({
+      healthCode: 'RECOVERY_BACKEND_UNAVAILABLE', sessionId: 'global',
+    }))
+    expect(timers.map(timer => timer.delay)).toEqual([BACKEND_HEALTH_PROBE_INTERVAL_MS])
+
+    available = true
+    timers.shift()!.callback()
+    await lifecycle.whenIdle()
+
+    expect(lifecycle.status).toBe('READY')
+    expect(lifecycle.snapshot().recoveryLag).toBe(false)
+    await lifecycle.dispose()
   })
 
   it('uses the public default queue bound of 1024 candidates', () => {

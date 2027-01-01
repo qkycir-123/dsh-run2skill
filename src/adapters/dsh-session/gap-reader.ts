@@ -65,11 +65,22 @@ function validSnapshot(snapshot: unknown): snapshot is SessionPersistenceSnapsho
     && validHeader(snapshot['header'])
 }
 
-// DSH supplies the error class from the host, possibly from another package instance.
+// DSH supplies the error classes from the host, possibly from another package instance.
+// A stored log that DSH refuses to validate is deterministic: retrying the same
+// revision cannot succeed, so the session (not the whole scan) is quarantined.
 export function isCorruptSessionLog(error: unknown): boolean {
-  return error instanceof Error && (
-    error.name === 'SessionPersistenceCorruptionError' || error instanceof CorruptSessionLogError
-  )
+  if (!(error instanceof Error)) return false
+  if (
+    error.name === 'SessionPersistenceCorruptionError'
+    || error.name === 'SessionFormatError'
+    || error.name === 'SessionFormatUnsupportedError'
+    || error.name === 'SessionFormatUnsupportedMigrationError'
+    || error instanceof CorruptSessionLogError
+  ) return true
+  if (error.name !== 'Error') return false
+  return /^corrupt session log\b/u.test(error.message)
+    || /^stored session identity mismatch\b/u.test(error.message)
+    || /^session "[^"]*": stored log shrank\b/u.test(error.message)
 }
 
 class CorruptSessionLogError extends Error {}

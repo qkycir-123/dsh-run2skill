@@ -806,6 +806,7 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
       signal?.throwIfAborted()
       if (classifySessionRoot(header).status !== 'ROOT') continue
       const log = await new DshSessionGapReader(this.context.sessionPersistence).readFrom(header.id, 0, signal)
+      signal?.throwIfAborted()
       if (log.status !== 'AVAILABLE' || log.events.some(event => event.type === 'working-directory/change')) continue
       try {
         const retained = await acquireStockColdPreset(
@@ -813,7 +814,9 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
         )
         if (retained === undefined) continue
         try {
+          signal?.throwIfAborted()
           const workspaceBinding = await this.#workspaceBinding(header.cwd, header.id)
+          signal?.throwIfAborted()
           this.#rememberDormantSession(header, retained.lease.key, retained.configuration, workspaceBinding)
         } finally {
           await retained.lease[Symbol.asyncDispose]()
@@ -942,13 +945,14 @@ class Run2skillV2RuntimeFactory implements RecoveryRuntimeFactory {
         },
       })
       await runtime.start(signal)
+      signal?.throwIfAborted()
       const activeRuntime = runtime
       this.currentV2Domain = domain
       this.currentV2Runtime = activeRuntime
       let closed = false
       return {
         scanner: activeRuntime.scanner,
-        processCandidate: candidate => activeRuntime.processCandidate(candidate),
+        processCandidate: candidate => activeRuntime.processCandidate(candidate, signal),
         close: async () => {
           if (closed) return
           closed = true

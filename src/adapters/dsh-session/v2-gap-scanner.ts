@@ -78,9 +78,20 @@ function lifecycleKey(header: DshSessionHeader): string {
   })
 }
 
+/**
+ * One Session's durable events are not a valid log. This is deterministic for
+ * a given revision, so the scanner quarantines that Session instead of failing
+ * the whole batch.
+ */
+class CorruptSessionEventsError extends Error {
+  constructor() {
+    super('SESSION_LOG_UNAVAILABLE')
+  }
+}
+
 function assertContiguous(events: readonly DshSessionEvent[], fromSeq: number): void {
   for (let index = 0; index < events.length; index += 1) {
-    if (events[index]?.seq !== fromSeq + index) throw new Error('SESSION_LOG_UNAVAILABLE')
+    if (events[index]?.seq !== fromSeq + index) throw new CorruptSessionEventsError()
   }
 }
 
@@ -97,10 +108,10 @@ function activationTail(
     if (event.type === 'session/end-seed') {
       openTurn = false
     } else if (event.type === 'turn/start') {
-      if (openTurn) throw new Error('SESSION_LOG_UNAVAILABLE')
+      if (openTurn) throw new CorruptSessionEventsError()
       openTurn = true
     } else if (event.type === 'turn/end') {
-      if (!openTurn) throw new Error('SESSION_LOG_UNAVAILABLE')
+      if (!openTurn) throw new CorruptSessionEventsError()
       openTurn = false
     }
     tail = event
@@ -186,7 +197,9 @@ export async function activateFreshRun2skillV2(
     throw new Error('V2_CACHE_NOT_EMPTY')
   }
 
+  // Some persistence backends finish reads even after unload. Never consume a late result.
   const listed = await reader.listSnapshots(options.signal)
+  options.signal?.throwIfAborted()
   if (listed.status === 'UNAVAILABLE') throw new Error(listed.healthCode)
   const roots = rootsFromSnapshots(listed.snapshots)
   const deferredSessionFences: Record<string, number> = {}
@@ -204,19 +217,30 @@ export async function activateFreshRun2skillV2(
     updatedAt: string
   }> = {}
   const committedAt = options.now?.() ?? new Date().toISOString()
+  const deferCorruptSession = (root: RootSnapshot): void => {
+    deferredSessionFences[root.lifecycleKey] = options.activationFenceTime ?? Date.parse(committedAt)
+    options.onCorrupt?.(root)
+  }
 
   for (const root of roots) {
     options.signal?.throwIfAborted()
     const read = await reader.readFrom(root.header.id, 0, options.signal)
+    options.signal?.throwIfAborted()
     if (read.status === 'UNAVAILABLE') {
       if (read.healthCode !== 'SESSION_LOG_CORRUPT') throw new Error(read.healthCode)
-      deferredSessionFences[root.lifecycleKey] = options.activationFenceTime ?? Date.parse(committedAt)
-      options.onCorrupt?.(root)
+      deferCorruptSession(root)
       continue
     }
-    assertContiguous(read.events, 0)
-    if (read.events.length === 0) continue
-    const tail = activationTail(read.events, options.activationFenceTime ?? Number.POSITIVE_INFINITY)
+    let tail: DshSessionEvent | undefined
+    try {
+      assertContiguous(read.events, 0)
+      if (read.events.length === 0) continue
+      tail = activationTail(read.events, options.activationFenceTime ?? Number.POSITIVE_INFINITY)
+    } catch (error) {
+      if (!(error instanceof CorruptSessionEventsError)) throw error
+      deferCorruptSession(root)
+      continue
+    }
     if (tail === undefined) continue
     observerStartWatermarks[root.lifecycleKey] = {
       nextSeq: tail.seq + 1,
@@ -322,6 +346,7 @@ export class DshV2GapScanner {
       )
       return this.#result('COMPLETE', 0, 0, 0, this.#heapUsed())
     } catch (error) {
+      signal?.throwIfAborted()
       const candidateCode = error instanceof Error ? error.message : ''
       const healthCode = /^[A-Z][A-Z0-9_]{0,63}$/u.test(candidateCode)
         ? candidateCode
@@ -334,8 +359,10 @@ export class DshV2GapScanner {
   async scanBatch(signal?: AbortSignal): Promise<GapScanResult> {
     signal?.throwIfAborted()
     const activation = await this.ensureActivated(signal)
+    signal?.throwIfAborted()
     if (activation.status !== 'COMPLETE') return activation
     const listed = await this.reader.listSnapshots(signal)
+    signal?.throwIfAborted()
     if (listed.status === 'UNAVAILABLE') {
       this.notices.record({ healthCode: listed.healthCode, sessionId: 'global' })
       return this.#result('UNAVAILABLE', 0, 0, 0, this.#heapUsed(), listed.healthCode)
@@ -393,6 +420,7 @@ export class DshV2GapScanner {
       }
       const readStartedAt = this.#now()
       const read = await this.reader.readFrom(root.header.id, readFromSeq, signal)
+      signal?.throwIfAborted()
       maxReadFromLatencyMs = Math.max(maxReadFromLatencyMs, this.#now() - readStartedAt)
       peakHeapBytes = Math.max(peakHeapBytes, this.#heapUsed())
       if (read.status === 'UNAVAILABLE') {
@@ -409,16 +437,23 @@ export class DshV2GapScanner {
       }
       try {
         assertContiguous(read.events, readFromSeq)
-      } catch {
-        this.notices.record({ healthCode: 'SESSION_LOG_UNAVAILABLE', sessionId: root.header.id })
-        return this.#result(
-          'UNAVAILABLE', processedSessions, processedEvents,
-          maxReadFromLatencyMs, peakHeapBytes, 'SESSION_LOG_UNAVAILABLE',
-        )
+      } catch (error) {
+        if (!(error instanceof CorruptSessionEventsError)) throw error
+        this.#quarantine(root)
+        visitedRoots += 1
+        continue
       }
       if (deferredFence !== undefined && readFromSeq === 0) {
         // Rebuild only the pre-install prefix once DSH can validate this history again.
-        cursor = await this.#restoreFence(root, read.events, deferredFence)
+        try {
+          cursor = await this.#restoreFence(root, read.events, deferredFence, signal)
+          signal?.throwIfAborted()
+        } catch (error) {
+          if (!(error instanceof CorruptSessionEventsError)) throw error
+          this.#quarantine(root)
+          visitedRoots += 1
+          continue
+        }
         fromSeq = cursor === undefined || isUnverifiedInitialCursor(cursor) ? 0 : cursor.observedThroughTurnEndSeq + 1
       }
       if (mustValidatePrefix && cursor !== undefined) {
@@ -438,7 +473,7 @@ export class DshV2GapScanner {
       if (scanEvents.length === 0) {
         this.#partial.delete(root.lifecycleKey)
         this.#settledTails.delete(root.lifecycleKey)
-        await this.#updateRecoveryMetadata(root, cursor, read.events, readFromSeq === 0)
+        await this.#updateRecoveryMetadata(root, cursor, read.events, readFromSeq === 0, signal)
         continue
       }
 
@@ -475,6 +510,7 @@ export class DshV2GapScanner {
             } else {
               const routeReadStartedAt = this.#now()
               const routeRead = await this.reader.readFrom(root.header.id, 0, signal)
+              signal?.throwIfAborted()
               maxReadFromLatencyMs = Math.max(maxReadFromLatencyMs, this.#now() - routeReadStartedAt)
               peakHeapBytes = Math.max(peakHeapBytes, this.#heapUsed())
               if (routeRead.status === 'UNAVAILABLE') {
@@ -490,12 +526,10 @@ export class DshV2GapScanner {
               }
               try {
                 assertContiguous(routeRead.events, 0)
-              } catch {
-                this.notices.record({ healthCode: 'SESSION_LOG_UNAVAILABLE', sessionId: root.header.id })
-                return this.#result(
-                  'UNAVAILABLE', processedSessions, processedEvents,
-                  maxReadFromLatencyMs, peakHeapBytes, 'SESSION_LOG_UNAVAILABLE',
-                )
+              } catch (error) {
+                if (!(error instanceof CorruptSessionEventsError)) throw error
+                this.#quarantine(root)
+                continue sessions
               }
               const actualPrefix = cursor === undefined
                 ? undefined
@@ -530,6 +564,7 @@ export class DshV2GapScanner {
           { headerRevision: root.revision, observedLogPrefixDigest: runningPrefixDigest },
           inheritedRoute,
         )
+        signal?.throwIfAborted()
         if (observed.status !== 'OBSERVED') {
           const healthCode = observed.status === 'UNAVAILABLE'
             ? observed.healthCode
@@ -562,7 +597,7 @@ export class DshV2GapScanner {
           this.#settledTails.delete(root.lifecycleKey)
         }
       }
-      await this.#updateRecoveryMetadata(root, cursor, read.events, readFromSeq === 0)
+      await this.#updateRecoveryMetadata(root, cursor, read.events, readFromSeq === 0, signal)
       if (this.#now() - startedAt >= GAP_SCAN_TIME_SLICE_MS) break
     }
 
@@ -585,9 +620,15 @@ export class DshV2GapScanner {
     )
   }
 
-  async #restoreFence(root: RootSnapshot, events: readonly DshSessionEvent[], fence: number) {
+  async #restoreFence(
+    root: RootSnapshot,
+    events: readonly DshSessionEvent[],
+    fence: number,
+    signal?: AbortSignal,
+  ) {
     const tail = activationTail(events, fence)
     return Run2skillV2GlobalStore.for(this.domain).runExclusive(async current => {
+      signal?.throwIfAborted()
       const activation = current.activation!
       const previous = current.sessions[root.lifecycleKey]
       if (activation.deferredSessionFences?.[root.lifecycleKey] !== fence) return { value: previous }
@@ -620,9 +661,11 @@ export class DshV2GapScanner {
     previous: ReturnType<typeof GlobalV2Schema.parse>['sessions'][string] | undefined,
     readEvents: readonly DshSessionEvent[],
     fullRead: boolean,
+    signal?: AbortSignal,
   ): Promise<void> {
     const store = Run2skillV2GlobalStore.for(this.domain)
     await store.runExclusive(async current => {
+      signal?.throwIfAborted()
       const cursor = current.sessions[root.lifecycleKey]
       if (cursor === undefined) return { value: undefined }
       let digest: string | undefined

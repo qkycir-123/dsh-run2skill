@@ -7,6 +7,7 @@ export const CAPTURE_QUEUE_LIMIT = 1_024
 export const BACKEND_HEALTH_PROBE_INTERVAL_MS = 30_000
 const MAX_BACKEND_PROBE_INTERVAL_MS = 300_000
 export const CAPTURE_DISPOSE_DRAIN_MS = 2_000
+export const CAPTURE_DISPOSE_RECOVERY_MS = 2_000
 
 export type RecoveryLifecycleStatus = 'RECOVERING' | 'READY' | 'DEGRADED' | 'DISPOSED'
 
@@ -234,7 +235,9 @@ export class RecoveryLifecycle<Candidate = TurnIngressCandidate> {
     this.#scanAbort.abort()
     this.#retry.dispose()
     const recovery = this.#recoverPromise
-    if (recovery !== undefined) await recovery
+    // A backend read that ignores the abort signal must not hold Host unload
+    // (and therefore the Host HMR queue) forever.
+    if (recovery !== undefined) await this.#waitFor(recovery, CAPTURE_DISPOSE_RECOVERY_MS)
     const drain = this.#drainPromise
     if (drain !== undefined) await this.#waitFor(drain, CAPTURE_DISPOSE_DRAIN_MS)
     this.#queue.length = 0

@@ -224,26 +224,35 @@ export class DshV2ProductionRuntime<TView extends object> implements RecoveryRun
     if (activation.status === 'UNAVAILABLE') throw new Error(activation.healthCode)
     if (activation.status !== 'COMPLETE') throw new Error('V2_ACTIVATION_INCOMPLETE')
     await this.purge.recover()
+    signal?.throwIfAborted()
     await this.attention.recover()
+    signal?.throwIfAborted()
     await this.proposals.refreshes.recover()
+    signal?.throwIfAborted()
     await this.proposals.revisions.recover()
+    signal?.throwIfAborted()
     await this.proposals.reviews.recover()
+    signal?.throwIfAborted()
     await this.proposals.publications.recover()
+    signal?.throwIfAborted()
     await this.pipeline.start()
   }
 
-  async processCandidate(candidate: TurnIngressCandidate): Promise<void> {
+  async processCandidate(candidate: TurnIngressCandidate, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     const classification = classifySessionRoot(candidate.header)
     if (classification.status === 'CHILD') return
     if (classification.status === 'UNAVAILABLE') throw new Error(classification.healthCode)
     let durable
     try {
-      durable = await this.options.persistence.readFrom(candidate.header.id, candidate.turnEndSeq)
+      durable = await this.options.persistence.readFrom(candidate.header.id, candidate.turnEndSeq, signal)
     } catch (error) {
+      signal?.throwIfAborted()
       if (!isCorruptSessionLog(error)) throw error
       this.options.notices.record({ healthCode: 'SESSION_LOG_CORRUPT', sessionId: candidate.header.id })
       return
     }
+    signal?.throwIfAborted()
     const turnEnd = durable.events.find(event => (
       event.seq === candidate.turnEndSeq && event.type === 'turn/end'
     ))
@@ -254,7 +263,8 @@ export class DshV2ProductionRuntime<TView extends object> implements RecoveryRun
       sessionCwdDigest: deriveSessionCwdDigest(candidate.header.cwd),
     })
     while (true) {
-      const result = await this.scanner.scanBatch()
+      const result = await this.scanner.scanBatch(signal)
+      signal?.throwIfAborted()
       if (result.status === 'UNAVAILABLE') throw new Error(result.healthCode)
       if (result.status === 'COMPLETE') {
         if (this.scanner.isQuarantined(sessionLifecycleKey)) return
