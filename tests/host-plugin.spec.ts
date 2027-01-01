@@ -440,4 +440,53 @@ describe('Host plugin v2 production cutover', () => {
       vi.useRealTimers()
     }
   })
+
+  it('does not commit fresh activation if the final history read returns after unload', async () => {
+    vi.useFakeTimers()
+    const domain = createMemoryRun2skillV2Domain()
+    const close = vi.spyOn(domain, 'close')
+    const entered = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    const header: DshSessionHeader = { version: 1, id: 'late-history', createdAt: 1_000 }
+    let lists = 0
+    const context = {
+      ...services(),
+      sessionPersistence: {
+        // The session appears between dormant hydration and the activation scan.
+        async list() { return ++lists === 1 ? [] : [{ header, revision: 'r1' }] },
+        async open() {
+          return {
+            header,
+            async read() {
+              entered.resolve()
+              await gate.promise
+              return { eventState: 'detached' as const, events: turnEvents(header) }
+            },
+            async close() {},
+          }
+        },
+      },
+      storageDomain: { async open() { return domain } },
+      workspaceRegistry: { async resolveByPath() { return undefined } },
+      on() {},
+    }
+    try {
+      const starting = apply(context, {})
+      await entered.promise
+      await vi.advanceTimersByTimeAsync(100)
+      const dispose = await starting
+      const disposing = dispose()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await disposing
+      const write = vi.spyOn(domain.global, 'set')
+      gate.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(close).toHaveBeenCalledOnce()
+      expect(write).not.toHaveBeenCalled()
+      expect(domain.global.get().migration.phase).toBe('NOT_STARTED')
+    } finally {
+      gate.resolve()
+      vi.useRealTimers()
+    }
+  })
 })

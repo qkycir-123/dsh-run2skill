@@ -976,6 +976,37 @@ describe('DshV2GapScanner', () => {
       status: 'COMPLETE', processedSessions: 0, processedEvents: 0,
     })
   })
+
+  it.each(['catch-up', 'route'])('discards a late %s read after cancellation', async phase => {
+    const domain = createMemoryRun2skillV2Domain()
+    const persisted = persistenceFixture(turn(0, 0))
+    const reader = new DshSessionGapReader(persisted)
+    await activateFreshRun2skillV2(domain, reader)
+    const entered = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    const controller = new AbortController()
+    persisted.events.push(...turnWithoutRoute(5, 1))
+    const original = persisted.readFrom.bind(persisted)
+    vi.spyOn(persisted, 'readFrom').mockImplementation(async (id, fromSeq) => {
+      if (fromSeq === (phase === 'catch-up' ? 5 : 0)) {
+        entered.resolve()
+        await gate.promise
+      }
+      return original(id, fromSeq)
+    })
+    const observeTurn = vi.fn(async () => ({ status: 'OBSERVED' as const }))
+    const scanner = new DshV2GapScanner(reader, domain, { observeTurn }, {
+      resolve: async () => ({ status: 'UNAVAILABLE' }),
+    }, new RuntimeNotices())
+    const write = vi.spyOn(domain.global, 'set')
+    const scan = scanner.scanBatch(controller.signal)
+    await entered.promise
+    controller.abort()
+    gate.resolve()
+    await expect(scan).rejects.toBe(controller.signal.reason)
+    expect(observeTurn).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+  })
 })
 
 function lifecycleKeyFor(value: DshSessionHeader): string {
