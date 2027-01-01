@@ -91,7 +91,7 @@ describe('DSH stock preset evidence', () => {
     const [rc1, rc3, rc4, dsh040] = STOCK_PRESET_COMPOSITION_DIGESTS.standard
     const expected = new Map([
       ['0.2.2-rc.1', rc1], ['0.2.2-rc.3', rc3], ['0.2.2-rc.5', rc3], ['0.3.0-rc.4', rc4],
-      ['0.4.0-rc.1', dsh040],
+      ['0.4.0-rc.1', dsh040], ['0.4.0-rc.2', dsh040],
     ]).get(manifest.version)
     expect(expected).toBeDefined()
     expect(sha256Utf8(canonicalJson(standard[0]?.config?.plugins))).toBe(expected)
